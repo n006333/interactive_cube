@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Кубик: объём и площадь</title>
+<meta name="claude:search" content="Интерактивный 3D-кубик из маленьких кубиков для уроков математики. Его можно вращать, растягивать, раздвигать и раскрашивать, чтобы изучать объём и площадь поверхности.">
+<style>
+:root{color-scheme:light;--bg:#f7faff;--line:#d5e2f5;--ink:#172554;--panel:#fff;--accent:#2547d0;--on:#fff;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101a30;--line:#22304f;--ink:#e6edff;--panel:#18243f;--accent:#8aa4ff;--on:#101a30}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101a30;--line:#22304f;--ink:#e6edff;--panel:#18243f;--accent:#8aa4ff;--on:#101a30}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,sans-serif;display:flex;flex-wrap:wrap}
+#stage{flex:1 1 420px;min-height:55%;height:100%;position:relative;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:28px 28px}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+aside{flex:1 0 300px;max-width:100%;height:100%;overflow:auto;background:var(--panel);padding:16px;border-left:2px solid var(--line)}
+h1{font-size:22px;margin:0 0 12px}
+h2{font-size:16px;margin:18px 0 6px}
+button{font:inherit;color:var(--ink);background:none;border:2px solid var(--line);border-radius:8px;padding:6px 10px;margin:0 4px 6px 0;cursor:pointer}
+button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--on)}
+label{display:grid;grid-template-columns:90px 1fr 28px;gap:8px;align-items:center;margin:4px 0}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.sw{width:34px;height:34px}
+.sw[aria-pressed=true]{outline:3px solid var(--ink);border-color:var(--panel)}
+#info{font-size:18px;margin-top:8px}
+p{margin:6px 0;font-size:14px}
+#stage{display:flex;flex-direction:column}
+#box{flex:1;position:relative;min-height:220px}
+#bottom{max-height:40%;overflow:auto;background:var(--panel);border-top:2px solid var(--line);padding:10px 16px}
+#task{margin-bottom:8px}
+details{border-bottom:2px solid var(--line);padding:4px 0}
+summary{font-weight:700;cursor:pointer;padding:8px 0}
+</style>
+</head>
+<body>
+<div id="stage"><div id="box"><canvas id="c" aria-label="Кубик. Тяните мышью или пальцем, чтобы крутить."></canvas></div>
+<section id="bottom"><div id="task">Выберите задачу справа, и здесь появится её условие.</div><button id="show" aria-pressed="false">Показать ответы</button><div id="answers" hidden><div id="sol"></div><div id="info"></div></div></section></div>
+<aside>
+<details><summary>Задачи</summary><div id="tasks"></div></details>
+<details open><summary>Крутить, вынимать, ставить точки</summary><div id="modes"></div><button id="back">Вернуть вынутые кубики</button></details>
+<details open><summary>Покраска</summary><p>Что красить:</p><div id="paintmodes"></div><p>Каким цветом:</p><div id="colors"></div><button id="all">Покрасить всю поверхность</button><button id="clear">Стереть всю краску</button></details>
+<details><summary>Размер и вид</summary><div id="presets"></div><div id="sizes"></div><p>Растягивать можно и за цветные кружки.</p><label>Раздвинуть <input id="gap" type="range" min="0" max="1" step="0.02" value="0"><span></span></label><button id="view">Вернуть вид</button></details>
+<details><summary>Разрезы</summary><p>Цифра означает, после какого слоя резать. Повторное нажатие убирает разрез.</p><div id="cuts"></div><label>Части <input id="spread" type="range" min="0" max="2" step="0.05" value="0"><span></span></label></details>
+<details><summary>Дырки и вода</summary><p>Дырки ставьте режимом «Поставить точку». Ребро маленького кубика считаем равным 20 см.</p><button id="pour" aria-pressed="false">Налить воду</button><button id="tipL">⟲ Повалить влево</button><button id="tipB">Повалить от себя</button><div id="water" aria-live="polite"></div></details>
+</aside>
+<script>
+const $=id=>document.getElementById(id),cv=$('c'),g=cv.getContext('2d');
+let size=[3,3,3],gap=0,yaw=-0.65,pitch=0.5,mode='turn',color='#e5484d',paint=new Map(),gone=new Set(),cuts=[new Set(),new Set(),new Set()],spread=0,dots=new Set(),water=0,pour=false,polys=[],handles=[],S=40,W=0,H=0,drag=null;
+const names=['Длина','Высота','Ширина'],axc=['#d6336c','#2b8a3e','#7048e8'];
+// грани: [ось, сторона]
+const faces=[[0,1],[0,0],[1,1],[1,0],[2,1],[2,0]];
+let turn=null;
+function rot([x,y,z]){if(turn){const c=Math.cos(turn.t),s=Math.sin(turn.t);if(turn.k)[y,z]=[y*c+z*s,z*c-y*s];else[x,y]=[x*c-y*s,x*s+y*c]}const a=Math.cos(yaw),b=Math.sin(yaw),c=Math.cos(pitch),d=Math.sin(pitch),x1=x*a+z*b,z1=-x*b+z*a;return[x1,y*c-z1*d,y*d+z1*c]}
+const scr=p=>{const r=rot(p);return[W/2+r[0]*S,H/2-r[1]*S,r[2]]};
+const raw=(i,a)=>i*(1+gap)+spread*[...cuts[a]].filter(c=>c<=i).length;
+function side(i,d){const[a,s]=faces[d],j=[...i];j[a]+=s?1:-1;const inside=j[a]>=0&&j[a]<size[a],hole=inside&&gone.has(j+'');return{hole,exists:inside&&!hole,cut:cuts[a].has(s?i[a]+1:i[a])}}
+function fit(){const r=Math.hypot(...size.map((n,a)=>raw(n-1,a)+1));S=Math.min(W,H)/(r+2.4)}
+function shade(hex,k){const n=parseInt(hex.slice(1),16);return`rgb(${[16,8,0].map(s=>Math.round((n>>s&255)*k))})`}
+function draw(){
+ if(!drag||drag.axis==null)fit();
+ g.clearRect(0,0,W,H);polys=[];
+ const list=[...dots].map(k=>k.split(',').map(Number)),bad=list.some(v=>v[3]===3);
+ water=!pour||bad||turn?0:Math.min(size[1],...list.map(v=>v[1]));
+ $('pour').setAttribute('aria-pressed',pour);
+ if(!turn)$('water').innerHTML=!pour?'':bad?'<p><b>Дыркой вниз ставить нельзя.</b> Переверните кубик.</p>':`<p>Высота воды: ${water*20} см. Воды: <b>${water*size[0]*size[2]*8} л</b></p>`;
+ const pos=(i,a)=>raw(i,a)-raw(size[a]-1,a)/2;
+ const vis=faces.map(([a,s],d)=>{const n=[0,0,0];n[a]=s?1:-1;const r=rot(n);return{a,s,d,z:r[2],k:Math.min(1,.68+.22*Math.max(0,r[1])+.2*Math.max(0,r[2]))}}).filter(f=>f.z>0.001);
+ const cubes=[];
+ for(let x=0;x<size[0];x++)for(let y=0;y<size[1];y++)for(let z=0;z<size[2];z++){
+  const i=[x,y,z],p=i.map(pos);if(!gone.has(i+''))cubes.push({i,p,z:rot(p)[2]})}
+ cubes.sort((a,b)=>a.z-b.z);
+ g.lineWidth=1;g.strokeStyle='#33416b';g.lineJoin='round';
+ for(const q of cubes)for(const f of vis){
+  const o=side(q.i,f.d);
+  if(o.exists&&gap===0&&!(o.cut&&spread>0))continue;
+  const u=(f.a+1)%3,v=(f.a+2)%3;
+  const pts=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([m,n])=>{const p=[...q.p];p[f.a]+=f.s?.5:-.5;p[u]+=m/2;p[v]+=n/2;return scr(p)});
+  g.beginPath();pts.forEach((p,j)=>j?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();
+  g.fillStyle=shade(paint.get(q.i+','+f.d)||(q.i[1]<water?'#2f9bff':o.hole?'#ffab6b':o.cut?'#9fd8ff':'#ffdf80'),f.k);g.fill();g.stroke();
+  [[v,0],[u,1],[v,1],[u,0]].forEach(([a,s],j)=>{if(!cuts[a].has(q.i[a]+s))return;const A=pts[j],B=pts[(j+1)%4];g.beginPath();g.moveTo(A[0],A[1]);g.lineTo(B[0],B[1]);g.lineWidth=3;g.strokeStyle='#c1121f';g.stroke();g.lineWidth=1;g.strokeStyle='#33416b'});
+  polys.push({pts,i:q.i,f})}
+ for(const k of dots){const v=k.split(',').map(Number),d=v.pop();if(!vis.some(f=>f.d===d))continue;
+  const c=scr(v.map((n,a)=>{const i=Math.min(n,size[a]-1);return pos(i,a)+n-i-.5}));g.beginPath();g.arc(c[0],c[1],Math.max(5,S*.17),0,7);g.fillStyle='#0b57d0';g.fill();g.lineWidth=2;g.strokeStyle='#fff';g.stroke()}
+ handles=[0,1,2].map(a=>{const p=[0,0,0];p[a]=(raw(size[a]-1,a)+1)/2+.9;const e=[...p];e[a]-=.9;return{a,p:scr(p),e:scr(e)}});
+ g.font='bold 14px system-ui';g.textAlign='center';g.textBaseline='middle';
+ for(const h of handles){
+  g.strokeStyle=axc[h.a];g.lineWidth=4;g.beginPath();g.moveTo(h.e[0],h.e[1]);g.lineTo(h.p[0],h.p[1]);g.stroke();
+  g.fillStyle=axc[h.a];g.beginPath();g.arc(h.p[0],h.p[1],13,0,7);g.fill();
+  g.fillStyle='#fff';g.fillText(size[h.a],h.p[0],h.p[1])}
+ info();
+}
+function info(){
+ const[a,b,c]=size,count=[0,0,0,0,0,0,0];
+ let vol=0,area=0;
+ for(let x=0;x<a;x++)for(let y=0;y<b;y++)for(let z=0;z<c;z++){const i=[x,y,z];if(gone.has(i+''))continue;vol++;let n=0;for(let d=0;d<6;d++){const o=side(i,d);if(!o.exists||o.cut)area++;if(paint.has(i+','+d))n++}count[n]++}
+ const whole=2*(a*b+b*c+a*c),parts=cuts.reduce((p,s)=>p*(s.size+1),1);
+ let t=`<p><b>Объём:</b> было ${a} × ${b} × ${c} = ${a*b*c}, стало ${vol}</p><p><b>Площадь целой фигуры:</b> 2 × (${a}×${b} + ${b}×${c} + ${a}×${c}) = ${whole}</p><p><b>Площадь сейчас:</b> ${area} (изменение: ${area<whole?'':'+'}${area-whole})</p>`;
+ if(parts>1)t+=`<p><b>Частей после разрезов:</b> ${parts}. Площадь больше целой в ${+(area/whole).toFixed(2)} раза.</p>`;
+ if(paint.size)t+='<p><b>Кубики по числу окрашенных граней:</b><br>'+count.map((n,k)=>n?`${k}: ${n} шт.`:'').filter(Boolean).join('<br>')+'</p>';
+ $('info').innerHTML=t;
+}
+function setSize(a,n){size[a]=Math.max(1,Math.min(10,n));
+ // убираем краску с кубиков, которых больше нет
+ for(const s of[paint,gone])for(const k of s.keys())if(+k.split(',')[a]>=size[a])s.delete(k);
+ for(const c of cuts[a])if(c>=size[a])cuts[a].delete(c);
+ dots.clear();pour=false;say();
+ sync();draw()}
+function sync(){size.forEach((n,a)=>{$('r'+a).value=n;$('r'+a).nextElementSibling.textContent=n});$('spread').value=spread;
+ $('cuts').innerHTML='';size.forEach((n,a)=>{const row=document.createElement('div');row.innerHTML=`<b style="color:${axc[a]};display:inline-block;width:80px">${names[a]}</b>`;$('cuts').append(row);
+  for(let c=1;c<n;c++){const b=document.createElement('button');b.textContent=c;b.setAttribute('aria-pressed',cuts[a].has(c));row.append(b);b.onclick=()=>{if(!cuts[a].delete(c)){cuts[a].add(c);if(!spread)spread=.8}sync();draw()}}})}
+function reset(n){size=[n,n,n];paint.clear();gone.clear();cuts.forEach(s=>s.clear());spread=0;dots.clear();pour=false;say();gap=0;$('gap').value=0}
+function putDot({i,f,pts},x,y){const dist=p=>Math.hypot(p[0]-x,p[1]-y),j=pts.reduce((m,p,k)=>dist(p)<dist(pts[m])?k:m,0),v=[...i];
+ v[f.a]+=f.s;v[(f.a+1)%3]+=j===1||j===2?1:0;v[(f.a+2)%3]+=j>1?1:0;const key=v+','+f.d;if(!dots.delete(key))dots.add(key)}
+function say(text,sol){turn=null;$('task').textContent=text||'Выберите задачу справа, и здесь появится её условие.';$('sol').innerHTML=sol?'<p><b>Решение:</b> '+sol+'</p>':'';$('answers').hidden=true;$('show').setAttribute('aria-pressed',false)}
+// переворот: k=0 набок, k=1 назад
+// плавный переворот: сначала вид встаёт прямо, затем кубик валится на 90°
+function tip(k){if(turn)return;const me=turn={k,t:0},y0=yaw,p0=pitch,t0=performance.now(),dy=Math.atan2(Math.sin(-0.65-y0),Math.cos(-0.65-y0)),ease=v=>v*v*(3-2*v);
+ function frame(now){if(turn!==me)return;const ms=Math.max(0,now-t0),a=ease(Math.min(1,ms/500));yaw=y0+dy*a;pitch=p0+(0.5-p0)*a;me.t=Math.PI/2*ease(Math.max(0,Math.min(1,(ms-500)/1500)));
+  if(ms<2000){draw();requestAnimationFrame(frame)}else{turn=null;applyTip(k)}}
+ requestAnimationFrame(frame)}
+function applyTip(k){const[sx,sy,sz]=size,F=[[2,3,1,0,4,5],[0,1,5,4,2,3]][k],
+ m=([x,y,z],e)=>k?[x,z,sy-e-y]:[sy-e-y,x,z],
+ move=(set)=>[...set].map(q=>{const v=q.split(',').map(Number),d=v[3];return d===undefined?m(v,1)+'':m(v,1)+','+F[d]});
+ const P=new Map([...paint].map(([q,c])=>[move([q])[0],c])),G=move(gone),D=[...dots].map(q=>{const v=q.split(',').map(Number);return m(v,0)+','+F[v[3]]}),
+  flip=c=>new Set([...c].map(n=>sy-n)),C=k?[cuts[0],cuts[2],flip(cuts[1])]:[flip(cuts[1]),cuts[0],cuts[2]];
+ paint=P;gone=new Set(G);dots=new Set(D);cuts=C;size=k?[sx,sz,sy]:[sy,sx,sz];sync();draw()}
+function btn(box,text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=()=>fn(b);$(box).append(b);return b}
+const press=(box,b)=>[...$(box).children].forEach(x=>x.setAttribute('aria-pressed',x===b));
+[1,2,3,5,10].forEach(n=>btn('presets',`${n}×${n}×${n}`,()=>{reset(n);sync();draw()}));
+names.forEach((t,a)=>{const l=document.createElement('label');l.innerHTML=`<b style="color:${axc[a]}">${t}</b><input id="r${a}" type="range" min="1" max="10"><span></span>`;$('sizes').append(l);$('r'+a).oninput=e=>setSize(a,+e.target.value)});
+[['turn','Только крутить'],['face','Красить всю грань'],['one','Красить грань квадратика'],['dot','Поставить точку'],['cube','Красить кубик'],['erase','Стереть краску'],['out','Вынуть кубик']].forEach(([m,t],j)=>{const b=btn(['face','one','cube','erase'].includes(m)?'paintmodes':'modes',t,b=>{mode=m;press('modes',b);press('paintmodes',b)});b.setAttribute('aria-pressed',!j)});
+[['#e5484d','красный'],['#3b82f6','синий'],['#30a46c','зелёный'],['#a855f7','фиолетовый'],['#f97316','оранжевый']].forEach(([c,t],j)=>{const b=btn('colors','',b=>{color=c;press('colors',b)});b.className='sw';b.style.background=c;b.title=b.ariaLabel=t;b.setAttribute('aria-pressed',!j)});
+function paintSide(from,a,d){const u=(a+1)%3,v=(a+2)%3,open=j=>{const o=side(j,d);return!o.exists||o.cut},only=open(from),
+  range=x=>[Math.max(0,...[...cuts[x]].filter(c=>c<=from[x])),Math.min(size[x],...[...cuts[x]].filter(c=>c>from[x]))],[u0,u1]=range(u),[v0,v1]=range(v),i=[...from];
+ for(i[u]=u0;i[u]<u1;i[u]++)for(i[v]=v0;i[v]<v1;i[v]++)if(!gone.has(i+'')&&(!only||open(i)))paint.set(i+','+d,color)}
+const cutOut='Из куба с ребром 5 см вырезали маленький кубик с ребром 1 см. Как изменятся объём и площадь поверхности, если кубик вырезали ';
+const tasks=[
+['Разрезы на 8 частей',5,()=>{cuts[0].add(2);cuts[1].add(3);cuts[2].add(2);spread=.8},'Параллелепипед с площадью поверхности 17 разрезали на 8 новых параллелепипедов (по одному разрезу в каждом из трёх направлений). Чему равна суммарная площадь их поверхностей?','Каждый разрез добавляет две грани, равные сечению. Три разреза удваивают площадь: 17 × 2 = 34. Кубик на экране служит моделью.'],
+['Вырезали из угла',5,()=>gone.add('4,4,4'),cutOut+'из угла?','Объём 124 см³ (на 1 меньше). Площадь 150 см², не изменилась: убрали 3 квадратика и открыли 3.'],
+['Вырезали из ребра',5,()=>gone.add('2,4,4'),cutOut+'из середины ребра (не из угла)?','Объём 124 см³. Площадь 152 см²: убрали 2 квадратика и открыли 4.'],
+['Вырезали из грани',5,()=>gone.add('2,2,4'),cutOut+'из середины грани (не с ребра)?','Объём 124 см³. Площадь 154 см²: убрали 1 квадратик и открыли 5.'],
+['Кубик с дырками',5,()=>['2,1,5,4','4,5,4,2','5,4,3,0'].forEach(k=>dots.add(k)),'Стальной кубик со стороной 1 м. На каждой грани нарисовали 25 одинаковых квадратиков и просверлили три дырки, как на кубике. Кубик можно ставить на другие грани, но не дыркой вниз. Какое наибольшее количество литров воды можно в него налить?','600 л. Кубик нужно поставить на заднюю грань (один раз «Повалить от себя»), тогда нижняя дырка окажется на высоте 60 см.'],
+['Сквозное отверстие',3,()=>[0,1,2].forEach(z=>gone.add('1,1,'+z)),'В кубе с ребром 3 см просверлили сквозное квадратное отверстие сечением 1 × 1 см через центры двух противоположных граней. Найдите объём и площадь поверхности. Почему площадь стала больше, хотя материала стало меньше?','Объём 24 см³, площадь 64 см². Снаружи исчезли 2 квадратика, а внутри появилось 4 × 3 = 12.']];
+tasks.forEach(([t,n,fn,text,sol])=>btn('tasks',t,()=>{reset(n);fn();say(text,sol);yaw=-0.65;pitch=0.5;sync();draw()}));
+$('pour').onclick=()=>{pour=!pour;draw()};
+$('tipL').onclick=()=>tip(0);
+$('tipB').onclick=()=>tip(1);
+$('back').onclick=()=>{gone.clear();draw()};
+$('spread').oninput=e=>{spread=+e.target.value;draw()};
+$('all').onclick=()=>{for(let x=0;x<size[0];x++)for(let y=0;y<size[1];y++)for(let z=0;z<size[2];z++){const i=[x,y,z];if(!gone.has(i+''))for(let d=0;d<6;d++)if(!side(i,d).exists)paint.set(i+','+d,color)}draw()};
+$('clear').onclick=()=>{paint.clear();draw()};
+$('view').onclick=()=>{yaw=-0.65;pitch=0.5;draw()};
+$('show').onclick=e=>{$('answers').hidden=!$('answers').hidden;e.target.setAttribute('aria-pressed',!$('answers').hidden)};
+$('gap').oninput=e=>{gap=+e.target.value;draw()};
+const xy=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+cv.onpointerdown=e=>{if(turn)return;const[x,y]=xy(e),h=handles.find(h=>Math.hypot(h.p[0]-x,h.p[1]-y)<22);cv.setPointerCapture(e.pointerId);
+ drag={x,y,x0:x,y0:y,moved:false};
+ if(h){const u=[0,0,0];u[h.a]=1;const r=rot(u);Object.assign(drag,{axis:h.a,n:size[h.a],dx:r[0]*S*(1+gap),dy:-r[1]*S*(1+gap)})}};
+cv.onpointermove=e=>{if(!drag)return;const[x,y]=xy(e);
+ if(Math.hypot(x-drag.x0,y-drag.y0)>6)drag.moved=true;
+ if(drag.axis!=null){const{dx,dy}=drag,l=Math.max(dx*dx+dy*dy,S*S*.1);
+  const n=drag.n+Math.round(2*((x-drag.x0)*dx+(y-drag.y0)*dy)/l);
+  if(Math.max(1,Math.min(10,n))!==size[drag.axis])setSize(drag.axis,n)}
+ else if(drag.moved){yaw+=(x-drag.x)*.01;pitch=Math.max(-1.55,Math.min(1.55,pitch+(y-drag.y)*.01));draw()}
+ drag.x=x;drag.y=y};
+cv.onpointerup=e=>{const d=drag;drag=null;if(!d)return;
+ if(d.axis==null&&!d.moved&&mode!=='turn'){const[x,y]=xy(e);
+  for(let j=polys.length-1;j>=0;j--){const p=polys[j],q=p.pts;
+   const s=q.map((a,k)=>{const b=q[(k+1)%4];return Math.sign((b[0]-a[0])*(y-a[1])-(b[1]-a[1])*(x-a[0]))});
+   if(s.every(v=>v>=0)||s.every(v=>v<=0)){
+    if(mode==='one')paint.set(p.i+','+p.f.d,color);
+    else if(mode==='dot')putDot(p,x,y);
+    else if(mode==='face')paintSide(p.i,p.f.a,p.f.d);
+    else if(mode==='out'){gone.add(p.i+'');for(let k=0;k<6;k++)paint.delete(p.i+','+k)}
+    else for(let k=0;k<6;k++)mode==='cube'?paint.set(p.i+','+k,color):paint.delete(p.i+','+k);
+    break}}}
+ draw()};
+cv.onpointercancel=()=>{drag=null;draw()};
+new ResizeObserver(()=>{const r=cv.getBoundingClientRect(),k=devicePixelRatio||1;W=r.width;H=r.height;cv.width=W*k;cv.height=H*k;g.setTransform(k,0,0,k,0,0);draw()}).observe(cv);
+sync();
+</script>
+</body>
+</html>
